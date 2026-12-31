@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Surya Sthal</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css">  
+
+</head>
+<body>
+<header><h1>Surya Sthal</h1><p>Find village land that mountains do not shade</p></header>
+<main>
+<div id="map"></div>
+<aside>
+<form id="f"><input id="q" aria-label="Village name" placeholder="Village name, for example Gopeshwar" required><button>Search</button></form>
+<button id="here" type="button" style="margin-top:8px;width:100%">Check the centre of the map instead</button>
+<div id="status" role="status">Search for a village to begin.</div>
+<div class="bar"></div><div class="lg"><span>More shade, less power</span><span>More power</span></div>
+<div style="font-size:13px">Grey: steeper than 30 degrees</div>
+<label>Plant size<select id="kw"><option>20</option><option>25</option><option>50</option><option>100</option><option selected>200</option></select></label>
+<label>Price per unit in rupees (check the current rate)<input id="rate" type="number" step="0.01" min="0" value="4.64"></label>
+<div id="out"><p>Tap two places on the coloured area to compare them.</p></div>
+<small id="src"></small>
+<small>Estimate only. Heights are about 30 metres apart. Trees, buildings, land ownership and power lines are not checked. Panels are assumed to face south at 25 degrees, with 80 percent system efficiency.</small>
+</aside>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="script.js"></script>
+</body>
+</html>

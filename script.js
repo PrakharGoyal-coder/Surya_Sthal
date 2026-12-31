@@ -1,50 +1,3 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Surya Sthal</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<style>
-*{box-sizing:border-box}
-body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d2a24;background:#f5f6f2}
-header{padding:14px 16px;background:#17402f;color:#fff}
-h1{margin:0;font-size:22px}header p{margin:2px 0 0;font-size:14px;color:#d5e5db}
-main{display:grid;grid-template-columns:1fr 360px;height:calc(100vh - 78px)}
-#map{min-height:340px;height:100%}
-aside{padding:16px;overflow:auto;background:#fff}
-form{display:flex;gap:8px}input,select,button{font:inherit;padding:9px;border:1px solid #9aa9a0;border-radius:6px;background:#fff;color:inherit}
-form input{flex:1;min-width:0}button{background:#17402f;color:#fff;border-color:#17402f;cursor:pointer}
-label{display:block;font-size:14px;margin-top:10px}label input,label select{width:100%}
-#status{margin:10px 0;font-size:14px;min-height:21px}
-.err{color:#a32020}
-table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}
-th,td{text-align:right;padding:7px 4px;border-bottom:1px solid #dfe5e0}th:first-child,td:first-child{text-align:left}
-.bar{height:12px;border-radius:3px;background:linear-gradient(90deg,#c0392b,#f2d24b,#2e9e4f)}
-.lg{display:flex;justify-content:space-between;font-size:13px}
-small{color:#53635a;display:block;margin-top:12px}
-@media(max-width:760px){main{display:block;height:auto}#map{height:56vh}}
-</style>
-</head>
-<body>
-<header><h1>Surya Sthal</h1><p>Find village land that mountains do not shade</p></header>
-<main>
-<div id="map"></div>
-<aside>
-<form id="f"><input id="q" aria-label="Village name" placeholder="Village name, for example Gopeshwar" required><button>Search</button></form>
-<button id="here" type="button" style="margin-top:8px;width:100%">Check the centre of the map instead</button>
-<div id="status" role="status">Search for a village to begin.</div>
-<div class="bar"></div><div class="lg"><span>More shade, less power</span><span>More power</span></div>
-<div style="font-size:13px">Grey: steeper than 30 degrees</div>
-<label>Plant size<select id="kw"><option>20</option><option>25</option><option>50</option><option>100</option><option selected>200</option></select></label>
-<label>Price per unit in rupees (check the current rate)<input id="rate" type="number" step="0.01" min="0" value="4.64"></label>
-<div id="out"><p>Tap two places on the coloured area to compare them.</p></div>
-<small id="src"></small>
-<small>Estimate only. Heights are about 30 metres apart. Trees, buildings, land ownership and power lines are not checked. Panels are assumed to face south at 25 degrees, with 80 percent system efficiency.</small>
-</aside>
-</main>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script>
 const Z=12,TS=256,R=Math.PI/180,HALF=45,AZ0=-120,DAZ=7.5,NAZ=33,TILT=25*R,PR=0.8;
 const $=i=>document.getElementById(i);
 const map=L.map('map').setView([30.41,79.32],12);
@@ -52,6 +5,7 @@ const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Worl
 const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap contributors'});
 L.control.layers({Satellite:sat,Map:osm}).addTo(map);
 let S=null,layer=null,marks=[],picks=[],run=0;
+let bestMarker = null;
 const lonX=lon=>(lon+180)/360*2**Z*TS;
 const latY=lat=>(1-Math.asinh(Math.tan(lat*R))/Math.PI)/2*2**Z*TS;
 const xLon=x=>x/(2**Z*TS)*360-180;
@@ -125,6 +79,10 @@ function cell(T,x,y,suns,H){
   return{units:tot-lost,loss:100*lost/tot,dec:100*dl/dt,slope:sl,height:h[k]}
 }
 async function analyse(p){
+    if (bestMarker) {
+    bestMarker.remove();
+    bestMarker = null;
+}
   const id=++run;picks=[];marks.forEach(m=>m.remove());marks=[];if(layer){layer.remove();layer=null}S=null;show();
   map.setView([p.lat,p.lon],14);say('Loading mountains and weather for '+p.name+' …');
   const [T,wx]=await Promise.all([heights(p.lat,p.lon),weather(p.lat,p.lon).catch(()=>null)]);if(id!==run)return;
@@ -141,8 +99,55 @@ async function analyse(p){
   const X=T.ox+T.cx-HALF,Y=T.oy+T.cy-HALF;
   layer=L.imageOverlay(c.toDataURL(),[[yLat(Y+N),xLon(X)],[yLat(Y),xLon(X+N)]]).addTo(map);
   map.fitBounds(layer.getBounds());S={cells,N,X,Y,name:p.name};
+  recommendBestLocation();  
   $('src').textContent=wx?`Sunshine: Open-Meteo weather records for ${wx.year}. Heights: AWS Terrain Tiles.`:'Weather records did not load, so this uses clear-sky sunshine. Units and income are too high. Shade is still calculated.';
   say(p.name+'. Tap two places to compare.');return S
+}
+function recommendBestLocation() {
+    if (bestMarker) {
+        bestMarker.remove();
+        bestMarker = null;
+    }
+
+    if (!S) return;
+
+    let bestIndex = -1;
+    let maxEnergy = -Infinity;
+
+    S.cells.forEach((cell, index) => {
+        if (cell.slope <= 30 && cell.units > maxEnergy) {
+            maxEnergy = cell.units;
+            bestIndex = index;
+        }
+    });
+
+    if (bestIndex === -1) return;
+
+    const best = S.cells[bestIndex];
+
+    const i = bestIndex % S.N;
+    const j = Math.floor(bestIndex / S.N);
+
+    const lat = yLat(S.Y + j + 0.5);
+    const lon = xLon(S.X + i + 0.5);
+
+    const kw = +$('kw').value;
+
+    bestMarker = L.marker([lat, lon]).addTo(map);
+
+    bestMarker.bindPopup(`
+        <strong>Recommended Solar Location</strong><br>
+        Annual Energy: ${Math.round(best.units * kw)} kWh<br>
+        Slope: ${best.slope.toFixed(1)}°<br>
+        Mountain Shade Loss: ${best.loss.toFixed(1)}%<br>
+        Latitude: ${lat.toFixed(5)}<br>
+        Longitude: ${lon.toFixed(5)}
+    `);
+
+    bestMarker.bindTooltip("Best Solar Location", {
+        permanent: true,
+        direction: "top"
+    });
 }
 function show(){
   if(!picks.length){$('out').innerHTML='<p>Tap two places on the coloured area to compare them.</p>';return}
@@ -161,10 +166,10 @@ map.on('click',e=>{if(!S)return;const i=Math.floor(lonX(e.latlng.lng)-S.X),j=Mat
   if(i<0||j<0||i>=S.N||j>=S.N){say('Tap inside the coloured area.',1);return}
   if(picks.length===2){picks=[];marks.forEach(m=>m.remove());marks=[]}
   picks.push(S.cells[j*S.N+i]);marks.push(L.circleMarker(e.latlng,{radius:8,color:'#fff',weight:2,fillColor:'#17402f',fillOpacity:1}).addTo(map).bindTooltip('AB'[picks.length-1],{permanent:true}));say(S.name);show()});
-$('kw').onchange=show;$('rate').oninput=show;
+$('kw').onchange = () => {
+    show();
+    recommendBestLocation();
+};$('rate').oninput=show;
 const go=async f=>{try{await analyse(await f())}catch(e){say(e.message||'Something went wrong.',1)}};
 $('f').onsubmit=e=>{e.preventDefault();say('Searching …');go(()=>find($('q').value.trim()))};
 $('here').onclick=()=>go(async()=>{const c=map.getCenter();return{lat:c.lat,lon:c.lng,name:'Chosen place'}});
-</script>
-</body>
-</html>

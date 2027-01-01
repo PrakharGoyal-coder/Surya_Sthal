@@ -849,7 +849,21 @@ function recommendBestLocation() {
             ${place.lat.toFixed(5)}<br>
 
             Longitude:
-            ${place.lon.toFixed(5)}
+                ${place.lon.toFixed(5)}<br><br>
+
+                <a href="https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lon}"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="maps-btn">
+                View on Google Maps
+                </a>
+
+                <a href="https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lon}"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="maps-btn">
+                Get Directions
+                </a>
 
         `);
 
@@ -2049,6 +2063,30 @@ function show() {
         'Height',
 
         p => formatNumber(p.height) + ' m'
+    );
+    
+    s += row(
+        'Google Maps',
+        p => `
+            <a href="https://www.google.com/maps/search/?api=1&query=${p.latitude},${p.longitude}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="maps-link">
+                View Location
+            </a>
+        `
+    );
+
+    s += row(
+        'Navigation',
+        p => `
+            <a href="https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="maps-link">
+                Get Directions
+            </a>
+        `
     );
 
     s += '</table>';

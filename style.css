@@ -342,3 +342,34 @@ small{color:#53635a;display:block;margin-top:12px}
         font-size: 16px;
     }
 }
+.maps-btn {
+    display: block;
+    background: #17402f;
+    color: white !important;
+    padding: 10px;
+    margin-top: 8px;
+    border-radius: 6px;
+    text-align: center;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.maps-btn:hover {
+    background: #26965b;
+}
+
+.maps-link {
+    display: inline-block;
+    background: #17402f;
+    color: white !important;
+    padding: 7px 10px;
+    border-radius: 5px;
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.maps-link:hover {
+    background: #26965b;
+}

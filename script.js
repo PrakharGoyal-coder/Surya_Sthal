@@ -5,7 +5,7 @@ const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Worl
 const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap contributors'});
 L.control.layers({Satellite:sat,Map:osm}).addTo(map);
 let S=null,layer=null,marks=[],picks=[],run=0;
-let bestMarker = null;
+let bestMarkers = [];
 const lonX=lon=>(lon+180)/360*2**Z*TS;
 const latY=lat=>(1-Math.asinh(Math.tan(lat*R))/Math.PI)/2*2**Z*TS;
 const xLon=x=>x/(2**Z*TS)*360-180;
@@ -76,13 +76,19 @@ function cell(T,x,y,suns,H){
   for(const s of suns){const b=Math.min(Math.max(s.b,0),NAZ-1),i=Math.min(b|0,NAZ-2),e=H[i]+(H[i+1]-H[i])*(b-i),f=s.beam+s.dif;tot+=f;if(s.m===11)dt+=f;
     if(s.alt<e){lost+=s.beam;if(s.m===11)dl+=s.beam}}
   const W=T.W,h=T.h,k=y*W+x,sl=Math.atan(Math.hypot(h[k+1]-h[k-1],h[k+W]-h[k-W])/(2*T.m))/R;
-  return{units:tot-lost,loss:100*lost/tot,dec:100*dl/dt,slope:sl,height:h[k]}
+    return {
+    units: tot - lost,
+    totalEnergy: tot,
+    lostEnergy: lost,
+    loss: 100 * lost / tot,
+    dec: 100 * dl / dt,
+    slope: sl,
+    height: h[k]
+    };
 }
 async function analyse(p){
-    if (bestMarker) {
-    bestMarker.remove();
-    bestMarker = null;
-}
+    bestMarkers.forEach(marker => marker.remove());
+bestMarkers = [];
   const id=++run;picks=[];marks.forEach(m=>m.remove());marks=[];if(layer){layer.remove();layer=null}S=null;show();
   map.setView([p.lat,p.lon],14);say('Loading mountains and weather for '+p.name+' …');
   const [T,wx]=await Promise.all([heights(p.lat,p.lon),weather(p.lat,p.lon).catch(()=>null)]);if(id!==run)return;
@@ -112,66 +118,93 @@ function calculateSolarScore(cell, maxEnergy) {
 
     return energyScore + slopeScore;
 }
+
 function recommendBestLocation() {
-    if (bestMarker) {
-        bestMarker.remove();
-        bestMarker = null;
-    }
+    bestMarkers.forEach(marker => marker.remove());
+    bestMarkers = [];
 
     if (!S) return;
 
-    let bestIndex = -1;
-    let bestScore = -Infinity;
-    let maxEnergy = 0;
+    const eligible = S.cells
+        .map((cell, index) => ({ cell, index }))
+        .filter(({ cell }) =>
+            Number.isFinite(cell.units) &&
+            Number.isFinite(cell.slope) &&
+            cell.units > 0 &&
+            cell.slope >= 0 &&
+            cell.slope <= 30
+        );
 
-    // Find maximum energy among eligible locations
-    S.cells.forEach(cell => {
-        if (cell.slope <= 30) {
-            maxEnergy = Math.max(maxEnergy, cell.units);
-        }
+    if (!eligible.length) return;
+
+    const maxEnergy = Math.max(
+        ...eligible.map(({ cell }) => cell.units)
+    );
+
+    const candidates = eligible.map(({ cell, index }) => {
+        const i = index % S.N;
+        const j = Math.floor(index / S.N);
+
+        return {
+            cell: cell,
+            score: calculateSolarScore(cell, maxEnergy),
+            lat: yLat(S.Y + j + 0.5),
+            lon: xLon(S.X + i + 0.5)
+        };
     });
 
-    if (maxEnergy <= 0) return;
+    // Sort by suitability score
+    candidates.sort((a, b) => b.score - a.score);
 
-    // Find location with highest suitability score
-    S.cells.forEach((cell, index) => {
-        if (cell.slope <= 30) {
-            const score = calculateSolarScore(cell, maxEnergy);
+    const selected = [];
 
-            if (score > bestScore) {
-                bestScore = score;
-                bestIndex = index;
-            }
+    // Select up to 3 locations at least 150m apart
+    for (const candidate of candidates) {
+        const farEnough = selected.every(place =>
+            map.distance(
+                [candidate.lat, candidate.lon],
+                [place.lat, place.lon]
+            ) >= 150
+        );
+
+        if (farEnough) {
+            selected.push(candidate);
         }
-    });
 
-    if (bestIndex === -1) return;
-
-    const best = S.cells[bestIndex];
-
-    const i = bestIndex % S.N;
-    const j = Math.floor(bestIndex / S.N);
-
-    const lat = yLat(S.Y + j + 0.5);
-    const lon = xLon(S.X + i + 0.5);
+        if (selected.length === 3) break;
+    }
 
     const kw = +$('kw').value;
 
-    bestMarker = L.marker([lat, lon]).addTo(map);
+    // Add recommended locations to the map
+    selected.forEach((place, index) => {
+        const rank = index + 1;
+        const best = place.cell;
 
-    bestMarker.bindPopup(`
-        <strong>Recommended Solar Location</strong><br>
-        Suitability Score: ${bestScore.toFixed(1)}/100<br>
-        Annual Energy: ${Math.round(best.units * kw)} kWh<br>
-        Slope: ${best.slope.toFixed(1)}°<br>
-        Mountain Shade Loss: ${best.loss.toFixed(1)}%<br>
-        Latitude: ${lat.toFixed(5)}<br>
-        Longitude: ${lon.toFixed(5)}
-    `);
+        const marker = L.marker([
+            place.lat,
+            place.lon
+        ]).addTo(map);
 
-    bestMarker.bindTooltip("Recommended Solar Location", {
-        permanent: true,
-        direction: "top"
+        marker.bindPopup(`
+            <strong>Recommended Location ${rank}</strong><br>
+            Suitability Score: ${place.score.toFixed(1)}/100<br>
+            Annual Energy: ${Math.round(best.units * kw).toLocaleString('en-IN')} kWh<br>
+            Slope: ${best.slope.toFixed(1)}°<br>
+            Mountain Shade Loss: ${best.loss.toFixed(1)}%<br>
+            Energy Without Shade: ${Math.round(best.totalEnergy * kw).toLocaleString('en-IN')} kWh<br>
+            Annual Energy Lost: ${Math.round(best.lostEnergy * kw).toLocaleString('en-IN')} kWh<br>
+            Annual Revenue Lost: ₹${Math.round(best.lostEnergy * kw * (+$('rate').value || 0)).toLocaleString('en-IN')}<br>
+            Latitude: ${place.lat.toFixed(5)}<br>
+            Longitude: ${place.lon.toFixed(5)}
+        `);
+
+        marker.bindTooltip(`Rank ${rank}`, {
+            permanent: true,
+            direction: "top"
+        });
+
+        bestMarkers.push(marker);
     });
 }
 function show(){
@@ -179,7 +212,10 @@ function show(){
   const kw=+$('kw').value,r=+$('rate').value||0,f=n=>Math.round(n).toLocaleString('en-IN');
   const row=(t,fn)=>`<tr><td>${t}</td>${picks.map(p=>`<td>${fn(p)}</td>`).join('')}</tr>`;
   let s=`<table><tr><th></th>${picks.map((_,i)=>`<th>Place ${'AB'[i]}</th>`).join('')}</tr>`+
-   row('Units per year',p=>f(p.units*kw))+row('Income per year',p=>'₹'+f(p.units*kw*r))+row('Lost to mountain shade',p=>p.loss.toFixed(1)+'%')+
+   row('Energy without mountain shade', p => f(p.totalEnergy * kw) + ' kWh') +
+row('Energy with mountain shade', p => f(p.units * kw) + ' kWh') +
+row('Annual energy lost', p => f(p.lostEnergy * kw) + ' kWh') +
+row('Annual revenue lost', p => '₹' + f(p.lostEnergy * kw * r))+row('Income per year',p=>'₹'+f(p.units*kw*r))+row('Lost to mountain shade',p=>p.loss.toFixed(1)+'%')+
    row('Lost in December',p=>p.dec.toFixed(0)+'%')+row('Slope',p=>p.slope.toFixed(0)+'°')+row('Height',p=>f(p.height)+' m')+'</table>';
   if(picks.length===2){const d=(picks[0].units-picks[1].units)*kw*r,w=d>=0?'A':'B';
     const near=Math.abs(d)<.01*picks[0].units*kw*r;
@@ -194,7 +230,10 @@ map.on('click',e=>{if(!S)return;const i=Math.floor(lonX(e.latlng.lng)-S.X),j=Mat
 $('kw').onchange = () => {
     show();
     recommendBestLocation();
-};$('rate').oninput=show;
+};$('rate').oninput = () => {
+    show();
+    recommendBestLocation();
+};
 const go=async f=>{try{await analyse(await f())}catch(e){say(e.message||'Something went wrong.',1)}};
 $('f').onsubmit=e=>{e.preventDefault();say('Searching …');go(()=>find($('q').value.trim()))};
 $('here').onclick=()=>go(async()=>{const c=map.getCenter();return{lat:c.lat,lon:c.lng,name:'Chosen place'}});

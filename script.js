@@ -103,6 +103,15 @@ async function analyse(p){
   $('src').textContent=wx?`Sunshine: Open-Meteo weather records for ${wx.year}. Heights: AWS Terrain Tiles.`:'Weather records did not load, so this uses clear-sky sunshine. Units and income are too high. Shade is still calculated.';
   say(p.name+'. Tap two places to compare.');return S
 }
+function calculateSolarScore(cell, maxEnergy) {
+    if (cell.slope > 30 || maxEnergy <= 0) return 0;
+
+    const energyScore = (cell.units / maxEnergy) * 70;
+
+    const slopeScore = (1 - cell.slope / 30) * 30;
+
+    return energyScore + slopeScore;
+}
 function recommendBestLocation() {
     if (bestMarker) {
         bestMarker.remove();
@@ -112,12 +121,27 @@ function recommendBestLocation() {
     if (!S) return;
 
     let bestIndex = -1;
-    let maxEnergy = -Infinity;
+    let bestScore = -Infinity;
+    let maxEnergy = 0;
 
+    // Find maximum energy among eligible locations
+    S.cells.forEach(cell => {
+        if (cell.slope <= 30) {
+            maxEnergy = Math.max(maxEnergy, cell.units);
+        }
+    });
+
+    if (maxEnergy <= 0) return;
+
+    // Find location with highest suitability score
     S.cells.forEach((cell, index) => {
-        if (cell.slope <= 30 && cell.units > maxEnergy) {
-            maxEnergy = cell.units;
-            bestIndex = index;
+        if (cell.slope <= 30) {
+            const score = calculateSolarScore(cell, maxEnergy);
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestIndex = index;
+            }
         }
     });
 
@@ -137,6 +161,7 @@ function recommendBestLocation() {
 
     bestMarker.bindPopup(`
         <strong>Recommended Solar Location</strong><br>
+        Suitability Score: ${bestScore.toFixed(1)}/100<br>
         Annual Energy: ${Math.round(best.units * kw)} kWh<br>
         Slope: ${best.slope.toFixed(1)}°<br>
         Mountain Shade Loss: ${best.loss.toFixed(1)}%<br>
@@ -144,7 +169,7 @@ function recommendBestLocation() {
         Longitude: ${lon.toFixed(5)}
     `);
 
-    bestMarker.bindTooltip("Best Solar Location", {
+    bestMarker.bindTooltip("Recommended Solar Location", {
         permanent: true,
         direction: "top"
     });

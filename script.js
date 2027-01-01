@@ -2312,3 +2312,288 @@ $('here').onclick = () => go(async () => {
         name: 'Chosen place'
     };
 });
+
+// ==========================================
+// SEASONAL SOLAR HEATMAP
+// ==========================================
+
+const solarPeriods = {
+    annual: {
+        name: 'Annual',
+        months: [0,1,2,3,4,5,6,7,8,9,10,11]
+    },
+    summer: {
+        name: 'Summer (Mar-Jun)',
+        months: [2,3,4,5]
+    },
+    monsoon: {
+        name: 'Monsoon (Jul-Sep)',
+        months: [6,7,8]
+    },
+    autumn: {
+        name: 'Autumn (Oct-Nov)',
+        months: [9,10]
+    },
+    winter: {
+        name: 'Winter (Dec-Feb)',
+        months: [11,0,1]
+    }
+};
+
+const solarMonthNames = [
+    'January', 'February', 'March',
+    'April', 'May', 'June',
+    'July', 'August', 'September',
+    'October', 'November', 'December'
+];
+
+solarMonthNames.forEach((name, index) => {
+    solarPeriods['month' + index] = {
+        name: name,
+        months: [index]
+    };
+});
+
+
+// Create heatmap control
+
+const seasonalControl = L.control({
+    position: 'topright'
+});
+
+seasonalControl.onAdd = function() {
+
+    const container = L.DomUtil.create(
+        'div',
+        'seasonal-map-control'
+    );
+
+    container.innerHTML = `
+        <label for="solarPeriod">
+            Solar Potential Map
+        </label>
+
+        <select id="solarPeriod">
+
+            <optgroup label="Annual">
+                <option value="annual">
+                    Annual
+                </option>
+            </optgroup>
+
+            <optgroup label="Seasons">
+                <option value="summer">Summer</option>
+                <option value="monsoon">Monsoon</option>
+                <option value="autumn">Autumn</option>
+                <option value="winter">Winter</option>
+            </optgroup>
+
+            <optgroup label="Individual Months">
+                ${solarMonthNames.map((name, i) =>
+                    `<option value="month${i}">
+                        ${name}
+                    </option>`
+                ).join('')}
+            </optgroup>
+
+        </select>
+
+        <div class="seasonal-gradient"></div>
+
+        <div class="seasonal-scale">
+            <span id="seasonalMin">0</span>
+            <span id="seasonalMax">--</span>
+        </div>
+
+        <div class="seasonal-unit">
+            kWh/kW/day
+        </div>
+
+        <div id="seasonalInfo">
+            Search for a location first.
+        </div>
+    `;
+
+    L.DomEvent.disableClickPropagation(container);
+    L.DomEvent.disableScrollPropagation(container);
+
+    return container;
+};
+
+seasonalControl.addTo(map);
+
+
+// Calculate average daily generation
+
+function getPeriodEnergy(place, period) {
+
+    let energy = 0;
+    let days = 0;
+
+    period.months.forEach(month => {
+
+        energy += place.monthlyEnergy[month];
+
+        days += MD[month];
+    });
+
+    return days > 0 ? energy / days : 0;
+}
+
+
+// Common colour scale for all periods
+
+function getSeasonalMaximum() {
+
+    let maximum = 0;
+
+    S.cells.forEach(place => {
+
+        if (place.slope > 30) return;
+
+        place.monthlyEnergy.forEach((energy, month) => {
+
+            const dailyEnergy = energy / MD[month];
+
+            if (Number.isFinite(dailyEnergy)) {
+
+                maximum = Math.max(
+                    maximum,
+                    dailyEnergy
+                );
+            }
+        });
+    });
+
+    return Math.max(
+        1,
+        Math.ceil(maximum)
+    );
+}
+
+
+// Convert energy value into heatmap colour
+
+function seasonalColor(value, maximum) {
+
+    const t = Math.min(
+        Math.max(value / maximum, 0),
+        1
+    );
+
+    const red = [192, 57, 43];
+    const yellow = [242, 210, 75];
+    const green = [46, 158, 79];
+
+    if (t < 0.5) {
+
+        return red.map((v, i) =>
+            Math.round(
+                v + (yellow[i] - v) * t * 2
+            )
+        );
+    }
+
+    return yellow.map((v, i) =>
+        Math.round(
+            v + (green[i] - v) * (t * 2 - 1)
+        )
+    );
+}
+
+
+// Generate the selected seasonal heatmap
+
+function updateSeasonalHeatmap() {
+
+    if (!S || !layer) return;
+
+    const periodKey = $('solarPeriod').value;
+
+    const period = solarPeriods[periodKey];
+
+    if (!period) return;
+
+    const maximum = getSeasonalMaximum();
+
+    const canvas = document.createElement('canvas');
+
+    canvas.width = S.N;
+    canvas.height = S.N;
+
+    const ctx = canvas.getContext('2d');
+
+    const image = ctx.createImageData(
+        S.N,
+        S.N
+    );
+
+    S.cells.forEach((place, index) => {
+
+        const energy = getPeriodEnergy(
+            place,
+            period
+        );
+
+        const unsuitable =
+            place.slope > 30 ||
+            !Number.isFinite(energy);
+
+        const color = unsuitable
+
+            ? [120, 120, 120]
+
+            : seasonalColor(
+                energy,
+                maximum
+            );
+
+        image.data.set(
+            [
+                ...color,
+                unsuitable ? 120 : 165
+            ],
+            index * 4
+        );
+    });
+
+    ctx.putImageData(image, 0, 0);
+
+    // Update the existing overlay
+    layer.setUrl(canvas.toDataURL());
+
+    $('seasonalMin').textContent = '0';
+
+    $('seasonalMax').textContent =
+        maximum.toFixed(1);
+
+    $('seasonalInfo').textContent =
+        period.name + ' - Average daily generation';
+}
+
+
+// Update map when the period changes
+
+$('solarPeriod').onchange = () => {
+
+    updateSeasonalHeatmap();
+};
+
+
+// Connect seasonal heatmap to village search
+
+const analyseBeforeSeasonal = analyse;
+
+analyse = async function(p) {
+
+    const result = await analyseBeforeSeasonal(p);
+
+    if (result && result === S) {
+
+        $('solarPeriod').value = 'annual';
+
+        updateSeasonalHeatmap();
+    }
+
+    return result;
+};
